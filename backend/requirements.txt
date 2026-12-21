@@ -1,3 +1,4 @@
 build123d
 fastapi
 uvicorn[standard]
+bd_warehouse @ git+https://github.com/gumyr/bd_warehouse
