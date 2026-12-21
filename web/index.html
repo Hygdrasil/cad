@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>build123d Studio</title>
+</head>
+<body>
+<header>
+  <span class="brand">build123d Studio</span>
+  <span id="current-file" class="file">no file open</span>
+  <div class="spacer"></div>
+  <span id="status" class="status"></span>
+  <label class="auto" title="Re-render when the script file changes on disk"><input id="auto" type="checkbox"> auto</label>
+  <button id="btn-render" class="primary" title="Render again (R)">⟳ Render</button>
+  <details id="downloads" class="menu">
+    <summary>⬇ Download</summary>
+    <div id="downloads-list" class="menu-list"></div>
+  </details>
+</header>
+
+<main>
+  <aside id="sidebar">
+    <input id="search" type="search" placeholder="Filter scripts…" autocomplete="off">
+    <div id="tree"></div>
+  </aside>
+  <div class="split" data-target="sidebar" data-dir="x"></div>
+
+  <section id="viewer">
+    <div class="viewer-tools">
+      <button id="v-fit" title="Fit view">Fit</button>
+      <button id="v-iso" title="Iso view">Iso</button>
+      <button id="v-top" title="Top view">Top</button>
+      <button id="v-front" title="Front view">Front</button>
+      <button id="v-edges" class="toggle on" title="Show edges">Edges</button>
+      <button id="v-wire" class="toggle" title="Wireframe">Wire</button>
+      <button id="v-grid" class="toggle on" title="Grid">Grid</button>
+      <button id="v-measure" class="toggle" title="Measure (M)">📏 Measure</button>
+    </div>
+    <div id="viewer-empty">Pick a script on the left to render it.</div>
+  </section>
+  <div class="split" data-target="panel" data-dir="x" data-invert="1"></div>
+
+  <aside id="panel">
+    <div class="tabs">
+      <button data-tab="objects" class="active">Objects</button>
+      <button data-tab="measure">Measure</button>
+      <button data-tab="output">Output <span id="err-badge" class="badge" hidden>!</span></button>
+      <button data-tab="source">Source</button>
+    </div>
+    <div class="tab-body" id="tab-objects"></div>
+    <div class="tab-body" id="tab-measure" hidden></div>
+    <pre class="tab-body" id="tab-output" hidden></pre>
+    <pre class="tab-body hljs" id="tab-source" hidden><code></code></pre>
+  </aside>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
