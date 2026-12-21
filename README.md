@@ -1,6 +1,6 @@
 # build123d Studio
 
-A read-only web viewer for [build123d](https://github.com/gumyr/build123d) scripts, in the spirit of
+A web viewer (with an optional editor) for [build123d](https://github.com/gumyr/build123d) scripts, in the spirit of
 [cq-server](https://github.com/CadQuery/cq-server): browse the scripts of the `projects/` submodule,
 render one in the browser, measure it, and download the STL / 3MF files it produces.
 
@@ -32,7 +32,21 @@ examples/  demo script
   A second click gives the relation: distance (+ΔX/ΔY/ΔZ) between points, edges, circle centres and planes,
   the angle between edges / planes / edge and plane, and the shortest distance between skew edges.
   Click empty space or press Esc to start over.
-* **Source** tab shows the script (read-only), **Output** shows stdout/stderr.
+* **Code** (E) opens the script in a side pane, read-only by default. **Output** shows stdout/stderr.
+
+### Editor (opt-in)
+
+Start the server with `CAD_EDIT=1` and the code pane becomes an editor (CodeMirror, Python highlighting):
+
+* **Save** (Ctrl+S) writes the file; **▶ Run** (Ctrl+Enter) renders the editor contents *without* saving.
+* **＋** creates a new script (default: next to the current one, from a small template).
+* A ● next to the file name marks unsaved changes; switching files asks before discarding them,
+  and **auto** re-render pauses while there are unsaved changes.
+* Writes are limited to `.py` files inside `CAD_DIRS`, 2 MB at most.
+
+**This is remote code execution for everyone who can reach the page** (including through the `/cad/` proxy
+route, i.e. the whole LAN / tailnet). Leave it off unless that network is trusted. With compose, put
+`CAD_EDIT=1` in an (untracked) `.env` file next to `compose.yaml`.
 
 ## Setup
 
@@ -65,6 +79,7 @@ npm run build                        # production build into web/dist (served by
 |--------------------|---------------------|---------------------------------------------|
 | `CAD_ROOT`         | repo root           | base directory                              |
 | `CAD_DIRS`         | `projects,examples` | folders under `CAD_ROOT` shown in the tree  |
+| `CAD_EDIT`         | `0`                 | `1` enables saving scripts and running unsaved editor contents |
 | `CAD_RUN_TIMEOUT`  | `300`               | seconds before a run is killed              |
 | `CAD_MAX_PARALLEL` | `2`                 | simultaneous script runs                    |
 | `CAD_KEEP_RUNS`    | `20`                | rendered runs (and their downloads) kept    |
@@ -75,5 +90,5 @@ npm run build                        # production build into web/dist (served by
 * Scripts run with their own folder as working directory (so `from helper import ...` and relative paths work).
   Files they write therefore land in `projects/` and show up in the submodule's `git status`;
   add `*.stl` / `*.3mf` to its `.gitignore` if you don't want to commit them.
-* **Security:** the server executes the Python files found in `CAD_DIRS`. The browser can only choose which
+* **Security:** the server executes the Python files found in `CAD_DIRS`. Unless `CAD_EDIT=1` is set, the browser can only choose which
   existing file to run, it cannot upload or change code. Still, only bind it to localhost or a trusted network.

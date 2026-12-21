@@ -1,7 +1,8 @@
 """Web backend: browse build123d scripts, render them and serve the results.
 
-Read-only: the browser can list / read scripts and ask for a render of a file
-that already exists on disk. Nothing is uploaded or written from the browser.
+Read-only by default: the browser can list / read scripts and ask for a render of
+a file that already exists on disk. With CAD_EDIT=1 it may also save scripts and
+render an unsaved editor buffer (arbitrary code execution: trusted networks only).
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ SCRIPT_DIRS = [d.strip() for d in os.environ.get("CAD_DIRS", "projects,examples"
 RUN_TIMEOUT = float(os.environ.get("CAD_RUN_TIMEOUT", "300"))
 MAX_PARALLEL = int(os.environ.get("CAD_MAX_PARALLEL", "2"))
 KEEP_RUNS = int(os.environ.get("CAD_KEEP_RUNS", "20"))
+EDIT_ENABLED = os.environ.get("CAD_EDIT", "0").strip().lower() in ("1", "true", "yes", "on")
+MAX_SOURCE = 2_000_000  # bytes accepted for a saved / rendered script
 MAX_OUTPUT = 1_000_000  # characters of stdout/stderr returned to the browser
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".ipynb_checkpoints"}
 
@@ -67,6 +70,16 @@ def _tree(path: Path) -> list[dict]:
     return items
 
 
+@app.get("/api/config")
+def config():
+    return {"edit": EDIT_ENABLED}
+
+
+def _require_edit() -> None:
+    if not EDIT_ENABLED:
+        raise HTTPException(403, "editing is disabled on this server (start it with CAD_EDIT=1)")
+
+
 @app.get("/api/files")
 def list_files():
     roots = []
@@ -86,9 +99,32 @@ def read_file(path: str):
             "content": p.read_text(encoding="utf-8", errors="replace")}
 
 
+class SaveBody(BaseModel):
+    path: str
+    content: str
+
+
+@app.put("/api/file")
+def save_file(body: SaveBody):
+    _require_edit()
+    p = _resolve(body.path)
+    if p.suffix != ".py":
+        raise HTTPException(400, "only .py files can be written")
+    if p.is_dir():
+        raise HTTPException(400, "path is a directory")
+    if len(body.content.encode()) > MAX_SOURCE:
+        raise HTTPException(413, "script too large")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")  # write + rename: a crash never leaves half a script
+    tmp.write_text(body.content, encoding="utf-8")
+    os.replace(tmp, p)
+    return {"ok": True, "mtime": p.stat().st_mtime}
+
+
 class RenderBody(BaseModel):
     path: str
     force: bool = False  # ignore the cache
+    content: str | None = None  # unsaved editor buffer (needs CAD_EDIT=1)
 
 
 def _clip(s: str) -> str:
@@ -109,7 +145,7 @@ def _prune_runs() -> None:
         del _cache[key]
 
 
-async def _execute(p: Path) -> dict:
+async def _execute(p: Path, source: str | None = None) -> dict:
     run_id = uuid.uuid4().hex[:12]
     run_dir = RUNS_DIR / run_id
     run_dir.mkdir()
@@ -125,7 +161,8 @@ async def _execute(p: Path) -> dict:
         cwd=str(p.parent),
     )
     timed_out = False
-    source = p.read_text(encoding="utf-8", errors="replace")
+    if source is None:
+        source = p.read_text(encoding="utf-8", errors="replace")
     try:
         out, err = await asyncio.wait_for(proc.communicate(source.encode()), RUN_TIMEOUT)
     except asyncio.TimeoutError:
@@ -169,15 +206,21 @@ async def render(body: RenderBody):
     if not p.is_file() or p.suffix != ".py":
         raise HTTPException(404, "file not found")
 
+    if body.content is not None:
+        _require_edit()
+        if len(body.content.encode()) > MAX_SOURCE:
+            raise HTTPException(413, "script too large")
+
     key = (body.path, _signature(p))
-    if not body.force and key in _cache and (RUNS_DIR / _cache[key]["run_id"]).is_dir():
+    if body.content is None and not body.force and key in _cache and (RUNS_DIR / _cache[key]["run_id"]).is_dir():
         _cache.move_to_end(key)
         return {**_cache[key], "cached": True}
 
     async with _semaphore:
-        result = await _execute(p)
+        result = await _execute(p, body.content)
     result["cached"] = False
-    if result["ok"]:  # failed runs are not cached, so they can be retried
+    result["unsaved"] = body.content is not None
+    if result["ok"] and body.content is None:  # failed / unsaved runs are not cached
         _cache[key] = result
     _prune_runs()
     return result

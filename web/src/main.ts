@@ -1,22 +1,27 @@
-import hljs from "highlight.js/lib/core";
-import python from "highlight.js/lib/languages/python";
-import "highlight.js/styles/github-dark.css";
 import * as THREE from "three";
 import { api } from "./api";
 import { fmt, type Measurement } from "./measure/compute";
 import { MeasureTool, type MeasureState } from "./measure/tool";
 import "./style.css";
 import type { MeshObject, RenderResult } from "./types";
+import { Editor } from "./ui/editor";
+import { isTyping } from "./ui/keys";
 import { FileTree } from "./ui/tree";
 import { Viewer } from "./viewer/scene";
-
-hljs.registerLanguage("python", python);
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
 const viewer = new Viewer($("#viewer"));
 const tool = new MeasureTool(viewer);
 const tree = new FileTree($("#tree"), (p) => void openFile(p));
+
+const editor = new Editor($("#editor"), {
+  onChange: () => setDirty(true),
+  onSave: () => void save(),
+  onRun: () => void render(true, editor.getDoc()),
+});
+let canEdit = false; // server started with CAD_EDIT=1
+let dirty = false;
 
 let currentPath: string | null = null;
 let lastRun: RenderResult | null = null;
@@ -30,7 +35,16 @@ function setStatus(text: string, cls = "") {
 }
 
 // ---------------------------------------------------------------- opening / rendering
+function setDirty(on: boolean) {
+  dirty = on;
+  $("#dirty").hidden = !on;
+}
+
 async function openFile(path: string) {
+  if (dirty && path !== currentPath && !window.confirm(`Discard unsaved changes to ${currentPath}?`)) {
+    location.hash = encodeURIComponent(currentPath ?? "");
+    return;
+  }
   currentPath = path;
   location.hash = encodeURIComponent(path);
   $("#current-file").textContent = path;
@@ -43,14 +57,15 @@ async function loadSource(path: string) {
   try {
     const f = await api.file(path);
     mtime = f.mtime;
-    const code = $("#tab-source code");
-    code.innerHTML = hljs.highlight(f.content, { language: "python" }).value;
+    editor.setDoc(f.content);
+    setDirty(false);
   } catch (e) {
-    $("#tab-source code").textContent = (e as Error).message;
+    setStatus((e as Error).message, "err");
   }
 }
 
-async function render(force: boolean) {
+/** `content` renders an unsaved editor buffer instead of the file on disk. */
+async function render(force: boolean, content?: string) {
   if (!currentPath || rendering) return;
   rendering = true;
   const btn = $<HTMLButtonElement>("#btn-render");
@@ -59,7 +74,7 @@ async function render(force: boolean) {
   const timer = setInterval(() => setStatus(`rendering… ${((performance.now() - t0) / 1000).toFixed(0)}s`), 500);
   setStatus("rendering…");
   try {
-    const res = await api.render(currentPath, force);
+    const res = await api.render(currentPath, force, content);
     lastRun = res;
     viewer.setObjects(res.objects);
     tool.reset();
@@ -70,7 +85,7 @@ async function render(force: boolean) {
     renderDownloads();
     const n = res.objects.length;
     setStatus(
-      `${res.ok ? "✓" : "✗"} ${res.cached ? "cached" : `${res.duration}s`} · ${n} object${n === 1 ? "" : "s"}`,
+      `${res.ok ? "✓" : "✗"} ${res.cached ? "cached" : `${res.duration}s`} · ${n} object${n === 1 ? "" : "s"}${res.unsaved ? " · unsaved" : ""}`,
       res.ok ? "ok" : "err",
     );
     if (!res.ok) selectTab("output");
@@ -237,9 +252,63 @@ $("#v-measure").onclick = () => {
 };
 $("#btn-render").onclick = () => void render(true);
 window.addEventListener("keydown", (e) => {
-  if (e.target instanceof HTMLElement && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-  if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey) void render(true);
+  if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "r" || e.key === "R") void render(true);
   if (e.key === "m" || e.key === "M") selectTab("measure");
+  if (e.key === "e" || e.key === "E") toggleCode();
+});
+
+// ---------------------------------------------------------------- code pane / editing
+function toggleCode(show = $("#editor-col").hidden) {
+  $("#editor-col").hidden = !show;
+  $("#editor-split").hidden = !show;
+  $("#btn-code").classList.toggle("on", show);
+  if (show) {
+    editor.refresh();
+    if (canEdit) editor.focus();
+  }
+}
+$("#btn-code").onclick = () => toggleCode();
+
+async function save(): Promise<boolean> {
+  if (!canEdit || !currentPath) return false;
+  try {
+    const r = await api.save(currentPath, editor.getDoc());
+    mtime = r.mtime; // so "auto" does not re-render our own save twice
+    setDirty(false);
+    setStatus("saved", "ok");
+    return true;
+  } catch (e) {
+    setStatus((e as Error).message, "err");
+    return false;
+  }
+}
+
+async function newFile() {
+  const dir = currentPath ? currentPath.split("/").slice(0, -1).join("/") : "projects";
+  const input = window.prompt("New script path:", `${dir}/new_part.py`);
+  if (!input) return;
+  if (dirty && !window.confirm(`Discard unsaved changes to ${currentPath}?`)) return;
+  const path = input.endsWith(".py") ? input : `${input}.py`;
+  const template =
+    "from build123d import *\nfrom ocp_vscode import show\n\nwith BuildPart() as part:\n    Box(20, 20, 10)\n" +
+    "    fillet(part.edges().filter_by(Axis.Z), radius=3)\n\nshow(part)\n";
+  try {
+    await api.save(path, template);
+    tree.setData(await api.files());
+    setDirty(false);
+    await openFile(path);
+    toggleCode(true);
+  } catch (e) {
+    setStatus((e as Error).message, "err");
+  }
+}
+
+$("#btn-save").onclick = () => void save();
+$("#btn-run").onclick = () => void render(true, editor.getDoc());
+$("#btn-new").onclick = () => void newFile();
+window.addEventListener("beforeunload", (e) => {
+  if (dirty) e.preventDefault();
 });
 
 $("#search").addEventListener("input", (e) => tree.setFilter((e.target as HTMLInputElement).value));
@@ -263,7 +332,7 @@ document.querySelectorAll<HTMLElement>(".split").forEach((bar) => {
 
 // ---------------------------------------------------------------- auto reload
 setInterval(async () => {
-  if (!$<HTMLInputElement>("#auto").checked || !currentPath || rendering) return;
+  if (!$<HTMLInputElement>("#auto").checked || !currentPath || rendering || dirty) return;
   try {
     const f = await api.file(currentPath);
     if (f.mtime !== mtime) {
@@ -277,6 +346,13 @@ setInterval(async () => {
 
 // ---------------------------------------------------------------- start
 async function start() {
+  try {
+    canEdit = (await api.config()).edit;
+  } catch {
+    canEdit = false;
+  }
+  editor.setEditable(canEdit);
+  for (const id of ["#btn-save", "#btn-run", "#btn-new"]) $(id).hidden = !canEdit;
   try {
     tree.setData(await api.files());
   } catch (e) {

@@ -45,6 +45,8 @@ export interface RenderResult {
   path: string;
   ok: boolean;
   cached: boolean;
+  /** the run used an unsaved editor buffer */
+  unsaved?: boolean;
   returncode: number | null;
   duration: number;
   stdout: string;

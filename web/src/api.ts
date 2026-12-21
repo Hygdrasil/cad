@@ -25,8 +25,12 @@ export const api = {
       "GET",
       `api/file?path=${encodeURIComponent(path)}`,
     ),
-  render: (path: string, force = false) =>
-    request<RenderResult>("POST", "api/render", { path, force }),
+  config: () => request<{ edit: boolean }>("GET", "api/config"),
+  save: (path: string, content: string) =>
+    request<{ ok: boolean; mtime: number }>("PUT", "api/file", { path, content }),
+  /** `content` renders an unsaved editor buffer instead of the file on disk */
+  render: (path: string, force = false, content?: string) =>
+    request<RenderResult>("POST", "api/render", { path, force, content }),
   artifactUrl: (runId: string, name: string) =>
     `api/artifacts/${runId}/${name.split("/").map(encodeURIComponent).join("/")}`,
   exportUrl: (runId: string, name: string) => `api/export/${runId}/${encodeURIComponent(name)}`,

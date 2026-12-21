@@ -9,9 +9,13 @@
 <header>
   <span class="brand">build123d Studio</span>
   <span id="current-file" class="file">no file open</span>
+  <span id="dirty" class="dirty" title="unsaved changes" hidden>●</span>
   <div class="spacer"></div>
   <span id="status" class="status"></span>
   <label class="auto" title="Re-render when the script file changes on disk"><input id="auto" type="checkbox"> auto</label>
+  <button id="btn-code" class="toggle" title="Show the script (E)">&lt;/&gt; Code</button>
+  <button id="btn-save" title="Save (Ctrl+S)" hidden>Save</button>
+  <button id="btn-run" title="Render the editor contents without saving (Ctrl+Enter)" hidden>▶ Run</button>
   <button id="btn-render" class="primary" title="Render again (R)">⟳ Render</button>
   <details id="downloads" class="menu">
     <summary>⬇ Download</summary>
@@ -21,10 +25,18 @@
 
 <main>
   <aside id="sidebar">
-    <input id="search" type="search" placeholder="Filter scripts…" autocomplete="off">
+    <div class="side-head">
+      <input id="search" type="search" placeholder="Filter scripts…" autocomplete="off">
+      <button id="btn-new" class="icon" title="New script" hidden>＋</button>
+    </div>
     <div id="tree"></div>
   </aside>
   <div class="split" data-target="sidebar" data-dir="x"></div>
+
+  <section id="editor-col" hidden>
+    <div id="editor"></div>
+  </section>
+  <div class="split" id="editor-split" data-target="editor-col" data-dir="x" hidden></div>
 
   <section id="viewer">
     <div class="viewer-tools">
@@ -46,12 +58,10 @@
       <button data-tab="objects" class="active">Objects</button>
       <button data-tab="measure">Measure</button>
       <button data-tab="output">Output <span id="err-badge" class="badge" hidden>!</span></button>
-      <button data-tab="source">Source</button>
     </div>
     <div class="tab-body" id="tab-objects"></div>
     <div class="tab-body" id="tab-measure" hidden></div>
     <pre class="tab-body" id="tab-output" hidden></pre>
-    <pre class="tab-body hljs" id="tab-source" hidden><code></code></pre>
   </aside>
 </main>
 <script type="module" src="/src/main.ts"></script>

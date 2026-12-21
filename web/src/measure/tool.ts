@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import type { ViewObject, Viewer } from "../viewer/scene";
+import { isTyping } from "../ui/keys";
 import { describe, measure, type Draw, type Feature, type Measurement } from "./compute";
 
 const SNAP_POINT_PX = 10;
@@ -50,7 +51,7 @@ export class MeasureTool {
     this.canvas.addEventListener("pointerup", (e) => this.onUp(e));
     this.canvas.addEventListener("pointerleave", () => this.setHover(null));
     window.addEventListener("keydown", (e) => {
-      if (e.target instanceof HTMLElement && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+      if (isTyping(e)) return;
       if (e.key === "m" || e.key === "M") this.setEnabled(!this.enabled);
       if (e.key === "Escape") this.clear();
     });

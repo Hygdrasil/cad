@@ -2,6 +2,8 @@ services:
   web:
     build: .
     image: cad-web
+    environment:
+      - CAD_EDIT=${CAD_EDIT:-0}   # set CAD_EDIT=1 in .env to enable the in-browser editor
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
