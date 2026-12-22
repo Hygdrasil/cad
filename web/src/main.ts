@@ -4,6 +4,7 @@ import { fmt, type Measurement } from "./measure/compute";
 import { MeasureTool, type MeasureState } from "./measure/tool";
 import "./style.css";
 import type { MeshObject, RenderResult } from "./types";
+import { AssetPanel } from "./ui/assets";
 import { Editor } from "./ui/editor";
 import { isTyping } from "./ui/keys";
 import { FileTree } from "./ui/tree";
@@ -20,7 +21,31 @@ const editor = new Editor($("#editor"), {
   onSave: () => void save(),
   onRun: () => void render(true, editor.getDoc()),
 });
-let canEdit = false; // server started with CAD_EDIT=1
+const assets = new AssetPanel($("#assets"), {
+  onInsert: (code) => {
+    toggleCode(true);
+    editor.insertText(code + "\n");
+    setDirty(true);
+    setView("code");
+  },
+  onStatus: (msg, cls) => setStatus(msg, cls),
+  onChanged: () => {
+    if (currentPath) void render(true);
+  },
+});
+// phone layout: one view at a time (see the max-width media query in style.css)
+const phone = window.matchMedia("(max-width: 800px)");
+function setView(view: string) {
+  $("main").dataset.view = view;
+  document.querySelectorAll<HTMLElement>("#mobile-nav [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  if (view === "code") {
+    toggleCode(true);
+    editor.refresh();
+  }
+  if (view === "viewer") window.dispatchEvent(new Event("resize"));
+}
+document.querySelectorAll<HTMLElement>("#mobile-nav [data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view!)));
+let druckwerkUrl = ""; // where the Druckwerk slicer lives (from /api/config); empty hides the send buttons
 let dirty = false;
 
 let currentPath: string | null = null;
@@ -50,6 +75,7 @@ async function openFile(path: string) {
   $("#current-file").textContent = path;
   tree.setActive(path);
   viewer.resetCamera();
+  if (phone.matches) setView("viewer");
   await Promise.all([loadSource(path), render(false)]);
 }
 
@@ -165,6 +191,31 @@ function renderOutput() {
   $("#err-badge").hidden = !r.stderr;
 }
 
+/** Hand a file to the Druckwerk slicer. Same origin behind the proxy (/cad/ -> /druckwerk/), so its login cookie is sent along. */
+async function sendToDruckwerk(url: string, name: string, btn: HTMLButtonElement) {
+  const base = druckwerkUrl.endsWith("/") ? druckwerkUrl : druckwerkUrl + "/";
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "…";
+  try {
+    const blob = await (await fetch(url)).blob();
+    const r = await fetch(`${base}api/slicer/auftraege?name=${encodeURIComponent(name)}`, { method: "PUT", body: blob });
+    if (r.status === 401) {
+      window.open(base, "_blank");
+      alert("Log in to Druckwerk in the new tab, then click again.");
+    } else if (!r.ok) {
+      throw new Error(`${r.status}: ${((await r.json().catch(() => null)) as { detail?: string } | null)?.detail ?? r.statusText}`);
+    } else {
+      window.open(`${base}#slicer`, "_blank");
+    }
+  } catch (e) {
+    alert(`Could not send to Druckwerk: ${(e as Error).message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
 function renderDownloads() {
   const list = $("#downloads-list");
   list.textContent = "";
@@ -189,7 +240,16 @@ function renderDownloads() {
       s.className = "meta";
       s.textContent = `${fmt(it.size / 1024, 1)} kB`;
       a.append(n, s);
-      list.append(a);
+      if (druckwerkUrl && /\.(stl|3mf|step|stp)$/i.test(it.name)) {
+        const row = document.createElement("div");
+        row.className = "dl-row";
+        const b = document.createElement("button");
+        b.textContent = "→ Druckwerk";
+        b.title = "Upload to the Druckwerk slicer";
+        b.onclick = () => void sendToDruckwerk(url(it.name), a.download, b);
+        row.append(a, b);
+        list.append(row);
+      } else list.append(a);
     }
   };
   if (!r) return;
@@ -199,6 +259,7 @@ function renderDownloads() {
 
 function renderMeasure(s: MeasureState) {
   $("#v-measure").classList.toggle("on", s.enabled);
+  $("#v-clear").hidden = !s.enabled || !s.selected.length;
   const box = $("#tab-measure");
   box.textContent = "";
   if (!s.enabled && !s.selected.length) {
@@ -207,7 +268,7 @@ function renderMeasure(s: MeasureState) {
   }
   if (!s.selected.length) {
     box.innerHTML =
-      '<div class="hint">Hover to highlight a <b>vertex</b>, <b>edge</b>, <b>circle</b> (edge or hole wall) or <b>plane</b>, ' +
+      '<div class="hint">Hover (mouse) or tap to highlight a <b>vertex</b>, <b>edge</b>, <b>circle</b> (edge or hole wall) or <b>plane</b>, ' +
       "click to select. Pick a second feature to get distance / angle. Click empty space or press <b>Esc</b> to clear.</div>";
     return;
   }
@@ -246,6 +307,7 @@ $("#v-front").onclick = () => viewer.look(new THREE.Vector3(0, -1, 0));
 toggle("#v-edges", (on) => viewer.setEdges(on));
 toggle("#v-wire", (on) => viewer.setWireframe(on));
 toggle("#v-grid", (on) => viewer.setGrid(on));
+$("#v-clear").onclick = () => tool.clear();
 $("#v-measure").onclick = () => {
   tool.setEnabled(!tool.enabled);
   if (tool.enabled) selectTab("measure");
@@ -265,13 +327,13 @@ function toggleCode(show = $("#editor-col").hidden) {
   $("#btn-code").classList.toggle("on", show);
   if (show) {
     editor.refresh();
-    if (canEdit) editor.focus();
+    if (!phone.matches) editor.focus();
   }
 }
 $("#btn-code").onclick = () => toggleCode();
 
 async function save(): Promise<boolean> {
-  if (!canEdit || !currentPath) return false;
+  if (!currentPath) return false;
   try {
     const r = await api.save(currentPath, editor.getDoc());
     mtime = r.mtime; // so "auto" does not re-render our own save twice
@@ -313,6 +375,12 @@ window.addEventListener("beforeunload", (e) => {
 
 $("#search").addEventListener("input", (e) => tree.setFilter((e.target as HTMLInputElement).value));
 
+// close the Download menu when tapping elsewhere
+document.addEventListener("pointerdown", (e) => {
+  const d = $<HTMLDetailsElement>("#downloads");
+  if (d.open && !d.contains(e.target as Node)) d.open = false;
+});
+
 // ---------------------------------------------------------------- splitters
 document.querySelectorAll<HTMLElement>(".split").forEach((bar) => {
   bar.onpointerdown = (ev) => {
@@ -347,12 +415,12 @@ setInterval(async () => {
 // ---------------------------------------------------------------- start
 async function start() {
   try {
-    canEdit = (await api.config()).edit;
+    druckwerkUrl = (await api.config()).druckwerk_url ?? "";
   } catch {
-    canEdit = false;
+    druckwerkUrl = "";
   }
-  editor.setEditable(canEdit);
-  for (const id of ["#btn-save", "#btn-run", "#btn-new"]) $(id).hidden = !canEdit;
+  editor.setEditable(true);
+  void assets.refresh();
   try {
     tree.setData(await api.files());
   } catch (e) {

@@ -25,7 +25,7 @@ export const api = {
       "GET",
       `api/file?path=${encodeURIComponent(path)}`,
     ),
-  config: () => request<{ edit: boolean }>("GET", "api/config"),
+  config: () => request<{ edit: boolean; druckwerk_url?: string }>("GET", "api/config"),
   save: (path: string, content: string) =>
     request<{ ok: boolean; mtime: number }>("PUT", "api/file", { path, content }),
   /** `content` renders an unsaved editor buffer instead of the file on disk */
@@ -34,4 +34,26 @@ export const api = {
   artifactUrl: (runId: string, name: string) =>
     `api/artifacts/${runId}/${name.split("/").map(encodeURIComponent).join("/")}`,
   exportUrl: (runId: string, name: string) => `api/export/${runId}/${encodeURIComponent(name)}`,
+  assets: () => request<Asset[]>("GET", "api/assets"),
+  /** raw file body, the server validates name, type and size */
+  uploadAsset: async (file: File) => {
+    const r = await fetch(`api/assets?name=${encodeURIComponent(file.name)}`, { method: "PUT", body: file });
+    if (!r.ok) {
+      let msg = r.statusText;
+      try {
+        msg = (await r.json()).detail || msg;
+      } catch {
+        /* keep statusText */
+      }
+      throw new Error(`${file.name}: ${msg}`);
+    }
+  },
+  deleteAsset: (name: string) => request<{ ok: boolean }>("DELETE", `api/assets/${encodeURIComponent(name)}`),
+  assetUrl: (name: string) => `api/assets/${encodeURIComponent(name)}`,
 };
+
+export interface Asset {
+  name: string;
+  kind: "font" | "image";
+  size: number;
+}

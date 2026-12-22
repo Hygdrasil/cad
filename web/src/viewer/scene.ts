@@ -49,7 +49,7 @@ export class Viewer {
   private frameHooks: Array<() => void> = [];
 
   constructor(readonly el: HTMLElement) {
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     el.append(this.renderer.domElement);
     this.labels.domElement.className = "labels";
     el.append(this.labels.domElement);

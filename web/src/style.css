@@ -45,6 +45,9 @@ header {
 .menu-list h4 { margin: 8px 6px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .menu-list a { display: flex; justify-content: space-between; gap: 12px; padding: 4px 6px; color: var(--text); text-decoration: none; border-radius: 3px; }
 .menu-list a:hover { background: #34466b; }
+.dl-row { display: flex; align-items: center; gap: 4px; }
+.dl-row a { flex: 1; }
+.dl-row button { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
 .menu-list .none { padding: 4px 6px; color: var(--muted); }
 
 main { display: flex; height: calc(100% - 40px); }
@@ -106,3 +109,75 @@ pre.tab-body { font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; w
 .card.b { border-left: 3px solid #ff4081; }
 .card.result { border-left: 3px solid #fff; }
 [hidden] { display: none !important; }
+
+/* ---- assets (uploaded fonts / images) ---- */
+#sidebar { position: relative; }
+#sidebar.dropping::after { content: "Drop fonts / images to upload"; position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: #4c8dffcc; color: #fff; font-weight: 600; text-align: center; padding: 12px; }
+#assets { border-top: 1px solid var(--border); max-height: 40%; display: flex; flex-direction: column; }
+.asset-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.asset-head h4 { margin: 0; flex: 1; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.asset-head button { padding: 2px 8px; font-size: 12px; }
+.asset-list { overflow: auto; padding-bottom: 8px; }
+.asset-list .empty { padding: 4px 10px; color: var(--muted); }
+.asset { display: flex; align-items: center; gap: 6px; padding: 3px 8px; }
+.asset-prev { flex: 0 0 32px; height: 32px; display: grid; place-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; font-size: 15px; }
+.asset-prev img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.asset-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset button { padding: 2px 7px; font-size: 12px; }
+#tree { min-height: 60px; }
+.split { touch-action: none; }
+#mobile-nav { display: none; }
+
+/* ---- touch screens ---- */
+@media (pointer: coarse) {
+  button, .menu summary { min-height: 36px; }
+  .tabs button { min-height: 40px; }
+  #tree .f, #tree summary { padding-top: 8px; padding-bottom: 8px; }
+  .split { flex-basis: 10px; }
+  .asset button { min-height: 32px; }
+}
+
+/* ---- phones: one view at a time, switched with the bottom bar ---- */
+@media (max-width: 800px) {
+  :root { font-size: 14px; }
+  html, body { height: 100dvh; }
+  header {
+    height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0;
+    gap: 6px; overflow-x: auto; scrollbar-width: none;
+  }
+  header > * { flex: 0 0 auto; }
+  header .file { flex: 1 1 60px; min-width: 60px; }
+  header .spacer, .brand, #btn-code, .auto { display: none; }
+  .status { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .menu-list { position: fixed; left: 8px; right: 8px; top: calc(52px + env(safe-area-inset-top)); min-width: 0; max-height: 70dvh; overflow: auto; }
+  .menu-list a { padding: 10px 8px; }
+
+  main { height: auto; position: absolute; top: 0; bottom: calc(52px + env(safe-area-inset-bottom)); left: 0; right: 0; margin-top: calc(52px + env(safe-area-inset-top)); display: block; }
+  main > #sidebar, main > #editor-col, main > #viewer, main > #panel { position: absolute; inset: 0; width: 100% !important; min-width: 0; }
+  main > .split { display: none; }
+  main > #sidebar, main > #editor-col, main > #panel { display: none; }
+  main[data-view="files"] > #sidebar { display: flex; }
+  main[data-view="code"] > #editor-col { display: flex; }
+  main[data-view="code"] > #editor-col[hidden] { display: none; }
+  main[data-view="panel"] > #panel { display: flex; }
+  main:not([data-view="viewer"]) > #viewer { visibility: hidden; }
+  #editor .cm-editor { font-size: 14px; }
+
+  #search, input[type=search] { font-size: 16px; }
+  #assets { max-height: 45%; }
+  .viewer-tools { right: 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .viewer-tools button { flex: 0 0 auto; min-height: 38px; padding: 4px 12px; }
+  #btn-new { font-size: 22px; min-width: 40px; }
+
+  #mobile-nav {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    height: calc(52px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+    background: var(--panel-2); border-top: 1px solid var(--border);
+  }
+  #mobile-nav button {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    border: none; border-radius: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1.1;
+  }
+  #mobile-nav button span { font-size: 11px; }
+  #mobile-nav button.active { color: var(--accent); box-shadow: inset 0 2px var(--accent); }
+}

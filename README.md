@@ -34,9 +34,9 @@ examples/  demo script
   Click empty space or press Esc to start over.
 * **Code** (E) opens the script in a side pane, read-only by default. **Output** shows stdout/stderr.
 
-### Editor (opt-in)
+### Editor
 
-Start the server with `CAD_EDIT=1` and the code pane becomes an editor (CodeMirror, Python highlighting):
+The code pane is an editor (CodeMirror, Python highlighting):
 
 * **Save** (Ctrl+S) writes the file; **▶ Run** (Ctrl+Enter) renders the editor contents *without* saving.
 * **＋** creates a new script (default: next to the current one, from a small template).
@@ -45,8 +45,20 @@ Start the server with `CAD_EDIT=1` and the code pane becomes an editor (CodeMirr
 * Writes are limited to `.py` files inside `CAD_DIRS`, 2 MB at most.
 
 **This is remote code execution for everyone who can reach the page** (including through the `/cad/` proxy
-route, i.e. the whole LAN / tailnet). Leave it off unless that network is trusted. With compose, put
-`CAD_EDIT=1` in an (untracked) `.env` file next to `compose.yaml`.
+route, i.e. the whole LAN / tailnet). Only expose it on a trusted network.
+
+### Fonts and images
+
+The **Assets** section of the sidebar uploads fonts (`.ttf .otf .ttc`) and images (`.png .jpg .jpeg .svg .webp .bmp`,
+20 MB max) into `CAD_ASSETS` (default `assets/`). Scripts get a built-in helper, no import needed:
+
+```python
+Text("Hello", 12, font_path=asset("MyFont.ttf"))
+import_svg(asset("logo.svg"))
+from PIL import Image; img = Image.open(asset("height.png"))
+```
+
+**Insert** puts the matching snippet into the editor. Replacing a file invalidates cached renders.
 
 ## Setup
 
@@ -79,7 +91,8 @@ npm run build                        # production build into web/dist (served by
 |--------------------|---------------------|---------------------------------------------|
 | `CAD_ROOT`         | repo root           | base directory                              |
 | `CAD_DIRS`         | `projects,examples` | folders under `CAD_ROOT` shown in the tree  |
-| `CAD_EDIT`         | `0`                 | `1` enables saving scripts and running unsaved editor contents |
+| `CAD_ASSETS`       | `assets`            | folder for uploaded fonts / images         |
+| `CAD_MAX_ASSET`    | `20000000`          | max upload size in bytes                    |
 | `CAD_RUN_TIMEOUT`  | `300`               | seconds before a run is killed              |
 | `CAD_MAX_PARALLEL` | `2`                 | simultaneous script runs                    |
 | `CAD_KEEP_RUNS`    | `20`                | rendered runs (and their downloads) kept    |
@@ -90,5 +103,4 @@ npm run build                        # production build into web/dist (served by
 * Scripts run with their own folder as working directory (so `from helper import ...` and relative paths work).
   Files they write therefore land in `projects/` and show up in the submodule's `git status`;
   add `*.stl` / `*.3mf` to its `.gitignore` if you don't want to commit them.
-* **Security:** the server executes the Python files found in `CAD_DIRS`. Unless `CAD_EDIT=1` is set, the browser can only choose which
-  existing file to run, it cannot upload or change code. Still, only bind it to localhost or a trusted network.
+* **Security:** the server executes the Python files found in `CAD_DIRS`. The browser can save and run any Python, so only bind it to localhost or a trusted network.

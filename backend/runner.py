@@ -85,6 +85,23 @@ class _Anything:
         return self
 
 
+def _install_asset_helper(builtins):
+    """asset("name.ttf") -> absolute path of an uploaded font / image; ASSETS is the folder."""
+    from pathlib import Path
+
+    folder = Path(os.environ.get("CAD_ASSETS", "assets")).resolve()
+
+    def asset(name: str) -> str:
+        p = (folder / name).resolve()
+        if folder not in p.parents or not p.is_file():
+            have = sorted(f.name for f in folder.iterdir()) if folder.is_dir() else []
+            raise FileNotFoundError(f"asset {name!r} not found; uploaded: {have}")
+        return str(p)
+
+    builtins.asset = asset
+    builtins.ASSETS = folder
+
+
 def _install_stubs():
     mod = types.ModuleType("ocp_vscode")
     mod.show = show
@@ -400,6 +417,7 @@ def main():
     import builtins
     builtins.show_object = show_object  # CQ-editor style scripts
     builtins.show = show
+    _install_asset_helper(builtins)
 
     before = _snapshot(script_dir)
     result = {"ok": True, "objects": [], "errors": [], "artifacts": [], "exports": []}

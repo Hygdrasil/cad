@@ -40,15 +40,22 @@ export class MeasureTool {
   private readonly dims = new THREE.Group();
   private readonly canvas: HTMLCanvasElement;
   private pending = false;
-  private down: { x: number; y: number } | null = null;
+  private down: { x: number; y: number; touch: boolean } | null = null;
+  private readonly pointers = new Set<number>();
+  private multi = false; // a second finger is down: pinch / two-finger pan, not a pick
   private last: PointerEvent | null = null;
 
   constructor(private readonly viewer: Viewer) {
     this.canvas = viewer.renderer.domElement;
     viewer.overlay.add(this.highlights, this.dims);
     this.canvas.addEventListener("pointermove", (e) => this.onMove(e));
-    this.canvas.addEventListener("pointerdown", (e) => (this.down = { x: e.clientX, y: e.clientY }));
+    this.canvas.addEventListener("pointerdown", (e) => this.onDown(e));
     this.canvas.addEventListener("pointerup", (e) => this.onUp(e));
+    this.canvas.addEventListener("pointercancel", (e) => {
+      this.pointers.delete(e.pointerId);
+      if (!this.pointers.size) this.multi = false;
+      this.down = null;
+    });
     this.canvas.addEventListener("pointerleave", () => this.setHover(null));
     window.addEventListener("keydown", (e) => {
       if (isTyping(e)) return;
@@ -78,7 +85,7 @@ export class MeasureTool {
 
   // ---------------------------------------------------------------- events
   private onMove(e: PointerEvent) {
-    if (!this.enabled || e.buttons) return;
+    if (!this.enabled || e.buttons || e.pointerType === "touch") return; // no hover on touch screens
     this.last = e;
     if (this.pending) return;
     this.pending = true;
@@ -88,11 +95,20 @@ export class MeasureTool {
     });
   }
 
+  private onDown(e: PointerEvent) {
+    this.pointers.add(e.pointerId);
+    if (this.pointers.size > 1) this.multi = true;
+    this.down = this.multi ? null : { x: e.clientX, y: e.clientY, touch: e.pointerType === "touch" };
+  }
+
   private onUp(e: PointerEvent) {
     const d = this.down;
     this.down = null;
-    if (!this.enabled || e.button !== 0 || !d) return;
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return; // it was an orbit drag
+    this.pointers.delete(e.pointerId);
+    const wasMulti = this.multi;
+    if (!this.pointers.size) this.multi = false;
+    if (wasMulti || !this.enabled || e.button !== 0 || !d) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > (d.touch ? 10 : 4)) return; // it was an orbit drag
     const p = this.pick(e);
     if (!p) {
       this.clear();
@@ -113,6 +129,7 @@ export class MeasureTool {
     const rect = this.canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
+    const snap = e.pointerType === "touch" ? 2.4 : 1; // fingers are less precise than a mouse
     const objs = v.objects.filter((o) => o.group.visible);
     const meshes = objs.flatMap((o) => (o.mesh ? [o.mesh] : []));
 
@@ -140,7 +157,7 @@ export class MeasureTool {
       const s = toScreen(p);
       if (!s) return;
       const d = Math.hypot(s[0] - mx, s[1] - my) + bias;
-      if (d > SNAP_POINT_PX || (best && d >= best.d)) return;
+      if (d > SNAP_POINT_PX * snap || (best && d >= best.d)) return;
       if (needVisible && !visible(p)) return;
       best = { pick, d };
     };
@@ -169,7 +186,7 @@ export class MeasureTool {
           const b = toScreen(v3([pts[k + 3], pts[k + 4], pts[k + 5]]));
           if (!a || !b) continue;
           const { d, t } = segmentDistance(mx, my, a, b);
-          if (d > SNAP_EDGE_PX || (bestEdge && d >= bestEdge.d)) continue;
+          if (d > SNAP_EDGE_PX * snap || (bestEdge && d >= bestEdge.d)) continue;
           const A = v3([pts[k], pts[k + 1], pts[k + 2]]);
           const B = v3([pts[k + 3], pts[k + 4], pts[k + 5]]);
           if (!visible(A.clone().lerp(B, t))) continue;

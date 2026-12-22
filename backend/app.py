@@ -1,8 +1,8 @@
 """Web backend: browse build123d scripts, render them and serve the results.
 
-Read-only by default: the browser can list / read scripts and ask for a render of
-a file that already exists on disk. With CAD_EDIT=1 it may also save scripts and
-render an unsaved editor buffer (arbitrary code execution: trusted networks only).
+The browser can list, read, save and render scripts (including unsaved editor buffers)
+and upload images / fonts that scripts can use. This is arbitrary code execution for
+anyone who can reach the server: run it on trusted networks only.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -18,7 +19,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -30,7 +31,6 @@ SCRIPT_DIRS = [d.strip() for d in os.environ.get("CAD_DIRS", "projects,examples"
 RUN_TIMEOUT = float(os.environ.get("CAD_RUN_TIMEOUT", "300"))
 MAX_PARALLEL = int(os.environ.get("CAD_MAX_PARALLEL", "2"))
 KEEP_RUNS = int(os.environ.get("CAD_KEEP_RUNS", "20"))
-EDIT_ENABLED = os.environ.get("CAD_EDIT", "0").strip().lower() in ("1", "true", "yes", "on")
 MAX_SOURCE = 2_000_000  # bytes accepted for a saved / rendered script
 MAX_OUTPUT = 1_000_000  # characters of stdout/stderr returned to the browser
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".ipynb_checkpoints"}
@@ -70,14 +70,100 @@ def _tree(path: Path) -> list[dict]:
     return items
 
 
+# Where the Druckwerk slicer lives, relative to this page. Default fits the shared reverse proxy (/cad/ and /druckwerk/ on one host).
+# Empty string hides the "send to Druckwerk" buttons.
+DRUCKWERK_URL = os.environ.get("DRUCKWERK_URL", "../druckwerk/")
+
+
 @app.get("/api/config")
 def config():
-    return {"edit": EDIT_ENABLED}
+    return {"edit": True, "druckwerk_url": DRUCKWERK_URL}
 
 
-def _require_edit() -> None:
-    if not EDIT_ENABLED:
-        raise HTTPException(403, "editing is disabled on this server (start it with CAD_EDIT=1)")
+# --------------------------------------------------------------------------- #
+# Uploaded assets (fonts / images) that scripts can use via asset("name")
+# --------------------------------------------------------------------------- #
+ASSETS_DIR = Path(os.environ.get("CAD_ASSETS", ROOT_DIR / "assets")).resolve()
+MAX_ASSET = int(os.environ.get("CAD_MAX_ASSET", str(20_000_000)))  # bytes
+FONT_EXT = {".ttf", ".otf", ".ttc"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".svg", ".webp", ".bmp"}
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,100}$")
+_MAGIC = {
+    ".ttf": (b"\x00\x01\x00\x00", b"true"),
+    ".otf": (b"OTTO",),
+    ".ttc": (b"ttcf",),
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".webp": (b"RIFF",),
+    ".bmp": (b"BM",),
+}
+
+
+def _asset_kind(name: str) -> str | None:
+    ext = Path(name).suffix.lower()
+    return "font" if ext in FONT_EXT else "image" if ext in IMAGE_EXT else None
+
+
+def _asset_path(name: str) -> Path:
+    """Validate a plain file name (no directories) and map it into ASSETS_DIR."""
+    if not _NAME_RE.match(name) or ".." in name or _asset_kind(name) is None:
+        raise HTTPException(400, "invalid file name (letters, digits, space . _ - ( ) +; "
+                                 "extensions: ttf otf ttc png jpg jpeg svg webp bmp)")
+    return ASSETS_DIR / name
+
+
+@app.get("/api/assets")
+def list_assets():
+    items = []
+    if ASSETS_DIR.is_dir():
+        for f in sorted(ASSETS_DIR.iterdir(), key=lambda c: c.name.lower()):
+            kind = _asset_kind(f.name)
+            if f.is_file() and kind and _NAME_RE.match(f.name):
+                items.append({"name": f.name, "kind": kind, "size": f.stat().st_size})
+    return items
+
+
+@app.put("/api/assets")
+async def upload_asset(request: Request, name: str):
+    p = _asset_path(name)
+    ext = p.suffix.lower()
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_ASSET:
+            raise HTTPException(413, f"file too large (max {MAX_ASSET // 1_000_000} MB)")
+    if not data:
+        raise HTTPException(400, "empty file")
+    if ext == ".svg":
+        head = bytes(data[:2000]).lower()
+        if b"<svg" not in bytes(data[:100_000]).lower() and b"<svg" not in head:
+            raise HTTPException(400, "not an SVG file")
+    elif not bytes(data).startswith(_MAGIC[ext]):
+        raise HTTPException(400, f"file content does not look like a {ext[1:]} file")
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_bytes(bytes(data))
+    os.replace(tmp, p)
+    return {"ok": True, "name": p.name, "kind": _asset_kind(p.name), "size": len(data)}
+
+
+@app.get("/api/assets/{name}")
+def get_asset(name: str):
+    p = _asset_path(name)
+    if not p.is_file():
+        raise HTTPException(404, "file not found")
+    return FileResponse(p, filename=p.name, headers={"X-Content-Type-Options": "nosniff",
+                                                      "Content-Security-Policy": "sandbox"})
+
+
+@app.delete("/api/assets/{name}")
+def delete_asset(name: str):
+    p = _asset_path(name)
+    if not p.is_file():
+        raise HTTPException(404, "file not found")
+    p.unlink()
+    return {"ok": True}
 
 
 @app.get("/api/files")
@@ -106,7 +192,6 @@ class SaveBody(BaseModel):
 
 @app.put("/api/file")
 def save_file(body: SaveBody):
-    _require_edit()
     p = _resolve(body.path)
     if p.suffix != ".py":
         raise HTTPException(400, "only .py files can be written")
@@ -124,7 +209,7 @@ def save_file(body: SaveBody):
 class RenderBody(BaseModel):
     path: str
     force: bool = False  # ignore the cache
-    content: str | None = None  # unsaved editor buffer (needs CAD_EDIT=1)
+    content: str | None = None  # unsaved editor buffer
 
 
 def _clip(s: str) -> str:
@@ -134,6 +219,8 @@ def _clip(s: str) -> str:
 def _signature(p: Path) -> tuple:
     """Changes when the script or any .py next to it (helper imports) changes."""
     sigs = [(f.name, f.stat().st_mtime_ns) for f in sorted(p.parent.glob("*.py"))]
+    if ASSETS_DIR.is_dir():  # replacing an uploaded font / image must invalidate the cache
+        sigs += [(f.name, f.stat().st_mtime_ns) for f in sorted(ASSETS_DIR.iterdir()) if f.is_file()]
     return tuple(sigs)
 
 
@@ -150,7 +237,7 @@ async def _execute(p: Path, source: str | None = None) -> dict:
     run_dir = RUNS_DIR / run_id
     run_dir.mkdir()
     result_path = run_dir / "result.json"
-    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=str(REPO_DIR))
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=str(REPO_DIR), CAD_ASSETS=str(ASSETS_DIR))
     started = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "backend.runner", str(p), str(result_path), str(run_dir),
@@ -207,7 +294,6 @@ async def render(body: RenderBody):
         raise HTTPException(404, "file not found")
 
     if body.content is not None:
-        _require_edit()
         if len(body.content.encode()) > MAX_SOURCE:
             raise HTTPException(413, "script too large")
 

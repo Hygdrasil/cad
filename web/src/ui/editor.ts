@@ -55,6 +55,16 @@ export class Editor {
     return this.view.state.doc.toString();
   }
 
+  /** Insert text at the cursor (replacing the selection). */
+  insertText(text: string) {
+    const sel = this.view.state.selection.main;
+    this.view.dispatch({
+      changes: { from: sel.from, to: sel.to, insert: text },
+      selection: { anchor: sel.from + text.length },
+      scrollIntoView: true,
+    });
+  }
+
   setEditable(on: boolean) {
     this.view.dispatch({
       effects: this.editable.reconfigure(on ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)]),
