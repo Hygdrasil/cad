@@ -59,10 +59,14 @@ export interface RenderResult {
   exports: FileEntry[];
 }
 
+export type RunStatus = "ok" | "failed" | "empty";
+
 export interface TreeNode {
   type: "dir" | "file";
   name: string;
   path: string;
   mtime?: number;
+  /** outcome of the last run: ok, failed, or empty (nothing shown or written) */
+  status?: RunStatus;
   children?: TreeNode[];
 }

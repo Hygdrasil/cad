@@ -57,7 +57,8 @@ main { display: flex; height: calc(100% - 40px); }
 #sidebar { width: 240px; min-width: 120px; background: var(--panel-2); display: flex; flex-direction: column; }
 .side-head { display: flex; align-items: center; gap: 4px; padding-right: 6px; }
 #search { flex: 1; min-width: 0; margin: 8px; padding: 5px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
-button.icon { padding: 0 8px; border: none; background: none; font-size: 18px; }
+button.icon { padding: 0 8px; border: none; background: none; font-size: 18px; display: inline-flex; align-items: center; justify-content: center; }
+.asset button svg { width: 16px; height: 16px; display: block; }
 .dirty { color: #e5c07b; }
 #editor-col { width: 45%; min-width: 220px; display: flex; flex-direction: column; background: #282c34; }
 #editor { flex: 1; min-height: 0; }
@@ -71,6 +72,11 @@ button.icon { padding: 0 8px; border: none; background: none; font-size: 18px; }
 #tree .f { padding: 2px 6px 2px 18px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tree .f:hover, #tree summary:hover { background: var(--panel); }
 #tree .f.active { background: #34466b; }
+#tree .f { display: flex; align-items: center; gap: 6px; }
+#tree .st { flex: 0 0 16px; height: 16px; display: inline-flex; }
+#tree .fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#tree .st svg { width: 16px; height: 16px; display: block; }
+#tree .f:not(:has(.st)) { padding-left: 40px; }
 #tree .empty { padding: 6px 10px; color: var(--muted); }
 
 #viewer { flex: 1; position: relative; min-width: 200px; overflow: hidden; }
@@ -134,11 +140,16 @@ pre.tab-body { font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; w
   .tabs button { min-height: 40px; }
   #tree .f, #tree summary { padding-top: 8px; padding-bottom: 8px; }
   .split { flex-basis: 10px; }
-  .asset button { min-height: 32px; }
+  .asset button { min-height: 40px; min-width: 40px; }
+  .side-head button.icon { min-width: 44px; min-height: 44px; }
 }
 
 /* ---- phones: one view at a time, switched with the bottom bar ---- */
 @media (max-width: 800px) {
+  .side-head { flex-wrap: wrap; }
+  .side-head input { flex: 1 1 100%; }
+  .asset { flex-wrap: wrap; }
+  .asset-name { flex-basis: 40%; }
   :root { font-size: 14px; }
   html, body { height: 100dvh; }
   header {

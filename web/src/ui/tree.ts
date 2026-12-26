@@ -1,10 +1,18 @@
-import type { TreeNode } from "../types";
+import type { RunStatus, TreeNode } from "../types";
+import { STATUS_ICONS } from "./icons";
+
+const TITLE: Record<RunStatus, string> = {
+  ok: "last run succeeded",
+  failed: "last run failed",
+  empty: "last run produced nothing (no show(...) and no file written)",
+};
 
 /** File tree with a text filter. Directories are <details> elements. */
 export class FileTree {
   private roots: TreeNode[] = [];
   private active: string | null = null;
   private filter = "";
+  private readonly status = new Map<string, RunStatus>();
 
   constructor(
     private readonly el: HTMLElement,
@@ -13,7 +21,31 @@ export class FileTree {
 
   setData(roots: TreeNode[]) {
     this.roots = roots;
+    const seed = (nodes: TreeNode[]) =>
+      nodes.forEach((n) => (n.type === "dir" ? seed(n.children ?? []) : n.status && this.status.set(n.path, n.status)));
+    this.status.clear();
+    seed(roots);
     this.render();
+  }
+
+  /** update the run-status icon of one file without rebuilding the tree */
+  setStatus(path: string, status: RunStatus) {
+    this.status.set(path, status);
+    this.el.querySelectorAll<HTMLElement>(".f").forEach((f) => {
+      if (f.dataset.path === path) this.paintIcon(f, status);
+    });
+  }
+
+  private paintIcon(f: HTMLElement, status?: RunStatus) {
+    f.querySelector(".st")?.remove();
+    if (!status) return;
+    const i = document.createElement("span");
+    i.className = `st st-${status}`;
+    i.innerHTML = STATUS_ICONS[status]; // constant markup
+    i.title = TITLE[status];
+    i.setAttribute("role", "img");
+    i.setAttribute("aria-label", TITLE[status]);
+    f.prepend(i);
   }
 
   setFilter(text: string) {
@@ -72,9 +104,13 @@ export class FileTree {
       } else if (!this.filter || n.path.toLowerCase().includes(this.filter)) {
         const f = document.createElement("div");
         f.className = "f";
-        f.textContent = n.name;
         f.title = n.path;
+        const label = document.createElement("span");
+        label.className = "fname";
+        label.textContent = n.name;
+        f.append(label);
         f.dataset.path = n.path;
+        this.paintIcon(f, this.status.get(n.path));
         f.onclick = () => this.onOpen(n.path);
         parent.append(f);
         any = true;

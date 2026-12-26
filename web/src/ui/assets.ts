@@ -1,4 +1,5 @@
 import { api, type Asset } from "../api";
+import { setIcon } from "./icons";
 
 /** Sidebar section that lists / uploads / deletes fonts and images and offers code snippets for scripts. */
 export class AssetPanel {
@@ -63,6 +64,22 @@ export class AssetPanel {
     this.handlers.onChanged();
   }
 
+  private async copyOrRename(a: Asset, mode: "rename" | "duplicate") {
+    const dot = a.name.lastIndexOf(".");
+    const suggestion = mode === "duplicate" ? `${a.name.slice(0, dot)}_copy${a.name.slice(dot)}` : a.name;
+    const input = window.prompt(mode === "duplicate" ? "Name of the copy:" : "Rename to:", suggestion);
+    if (!input || input === a.name) return;
+    try {
+      await (mode === "duplicate" ? api.duplicateAsset(a.name, input) : api.renameAsset(a.name, input));
+      this.loadedFonts.delete(a.name);
+      await this.refresh();
+      this.handlers.onChanged();
+      this.handlers.onStatus(mode === "duplicate" ? `copied to ${input}` : `renamed to ${input}`, "ok");
+    } catch (e) {
+      this.handlers.onStatus((e as Error).message, "err");
+    }
+  }
+
   private snippet(a: Asset): string {
     const n = JSON.stringify(a.name);
     if (a.kind === "font") return `Text("Text", 10, font_path=asset(${n}))`;
@@ -102,9 +119,17 @@ export class AssetPanel {
       ins.textContent = "Insert";
       ins.title = "Insert a code snippet at the cursor";
       ins.onclick = () => this.handlers.onInsert(this.snippet(a));
+      const dup = document.createElement("button");
+      dup.title = "Duplicate";
+      setIcon(dup, "copy");
+      dup.onclick = () => void this.copyOrRename(a, "duplicate");
+      const ren = document.createElement("button");
+      ren.title = "Rename";
+      setIcon(ren, "rename");
+      ren.onclick = () => void this.copyOrRename(a, "rename");
       const del = document.createElement("button");
-      del.textContent = "✕";
       del.title = "Delete";
+      setIcon(del, "trash");
       del.onclick = async () => {
         if (!window.confirm(`Delete ${a.name}?`)) return;
         try {
@@ -116,7 +141,7 @@ export class AssetPanel {
           this.handlers.onStatus((e as Error).message, "err");
         }
       };
-      row.append(prev, name, ins, del);
+      row.append(prev, name, ins, dup, ren, del);
       this.list.append(row);
     }
   }

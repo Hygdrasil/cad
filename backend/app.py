@@ -8,6 +8,7 @@ anyone who can reach the server: run it on trusted networks only.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -37,11 +38,39 @@ SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".ipynb_che
 
 RUNS_DIR = Path(tempfile.gettempdir()) / "cad-studio-runs"
 RUNS_DIR.mkdir(exist_ok=True)
+_STATUS_FILE = RUNS_DIR / f"status-{hashlib.sha1(str(ROOT_DIR).encode()).hexdigest()[:10]}.json"
 
 app = FastAPI(title="build123d web viewer")
 _semaphore: asyncio.Semaphore | None = None
 # (path, signature) -> render result; most recently used last
 _cache: "OrderedDict[tuple[str, tuple], dict]" = OrderedDict()
+# script path -> outcome of its last run: "ok" | "failed" | "empty" (ran, but nothing shown or written)
+_status: dict[str, str] = {}
+
+
+def _load_status() -> None:
+    try:
+        data = json.loads(_STATUS_FILE.read_text())
+        _status.update({k: v for k, v in data.items() if v in ("ok", "failed", "empty")})
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def _set_status(path: str, value: str | None) -> None:
+    """Remember the outcome of a run; kept in the temp dir so the icons survive a restart."""
+    if value is None:
+        _status.pop(path, None)
+    else:
+        _status[path] = value
+    try:
+        tmp = _STATUS_FILE.with_name(_STATUS_FILE.name + ".tmp")
+        tmp.write_text(json.dumps(_status))
+        os.replace(tmp, _STATUS_FILE)
+    except OSError:
+        pass
+
+
+_load_status()
 
 
 def _resolve(rel: str) -> Path:
@@ -65,8 +94,10 @@ def _tree(path: Path) -> list[dict]:
             if sub:
                 items.append({"type": "dir", "name": child.name, "path": rel, "children": sub})
         elif child.suffix == ".py":
-            items.append({"type": "file", "name": child.name, "path": rel,
-                          "mtime": child.stat().st_mtime})
+            node = {"type": "file", "name": child.name, "path": rel, "mtime": child.stat().st_mtime}
+            if rel in _status:
+                node["status"] = _status[rel]
+            items.append(node)
     return items
 
 
@@ -166,6 +197,37 @@ def delete_asset(name: str):
     return {"ok": True}
 
 
+class AssetCopyBody(BaseModel):
+    name: str
+    new_name: str
+
+
+def _asset_target(body: AssetCopyBody) -> tuple[Path, Path]:
+    src, dst = _asset_path(body.name), _asset_path(body.new_name)
+    if not src.is_file():
+        raise HTTPException(404, "file not found")
+    if src.suffix.lower() != dst.suffix.lower():
+        raise HTTPException(400, "the file extension must stay the same")
+    if dst.exists():
+        raise HTTPException(409, "target already exists")
+    return src, dst
+
+
+@app.post("/api/assets/rename")
+def rename_asset(body: AssetCopyBody):
+    src, dst = _asset_target(body)
+    os.replace(src, dst)
+    _cache.clear()
+    return {"ok": True, "name": dst.name}
+
+
+@app.post("/api/assets/duplicate")
+def duplicate_asset(body: AssetCopyBody):
+    src, dst = _asset_target(body)
+    shutil.copyfile(src, dst)
+    return {"ok": True, "name": dst.name}
+
+
 @app.get("/api/files")
 def list_files():
     roots = []
@@ -204,6 +266,64 @@ def save_file(body: SaveBody):
     tmp.write_text(body.content, encoding="utf-8")
     os.replace(tmp, p)
     return {"ok": True, "mtime": p.stat().st_mtime}
+
+
+def _py_file(rel: str, must_exist: bool = True) -> Path:
+    p = _resolve(rel)
+    if p.suffix != ".py":
+        raise HTTPException(400, "only .py files can be changed")
+    if must_exist and not p.is_file():
+        raise HTTPException(404, "file not found")
+    return p
+
+
+class DeleteBody(BaseModel):
+    path: str
+
+
+@app.delete("/api/file")
+def delete_file(body: DeleteBody):
+    p = _py_file(body.path)
+    p.unlink()
+    _cache.clear()
+    _set_status(body.path, None)
+    return {"ok": True}
+
+
+class RenameBody(BaseModel):
+    path: str
+    new_path: str
+
+
+@app.post("/api/file/rename")
+def rename_file(body: RenameBody):
+    src = _py_file(body.path)
+    dst = _py_file(body.new_path, must_exist=False)
+    if dst.exists():
+        raise HTTPException(409, "target already exists")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(src, dst)
+    _cache.clear()
+    if body.path in _status:
+        _set_status(body.new_path, _status[body.path])
+        _set_status(body.path, None)
+    return {"ok": True, "path": body.new_path}
+
+
+class DuplicateBody(BaseModel):
+    path: str
+    new_path: str
+
+
+@app.post("/api/file/duplicate")
+def duplicate_file(body: DuplicateBody):
+    src = _py_file(body.path)
+    dst = _py_file(body.new_path, must_exist=False)
+    if dst.exists():
+        raise HTTPException(409, "target already exists")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    return {"ok": True, "path": body.new_path}
 
 
 class RenderBody(BaseModel):
@@ -284,6 +404,14 @@ async def _execute(p: Path, source: str | None = None) -> dict:
     }
 
 
+def _outcome(result: dict) -> str:
+    if not result["ok"]:
+        return "failed"
+    if not result["objects"] and not result["artifacts"] and not result["exports"]:
+        return "empty"
+    return "ok"
+
+
 @app.post("/api/render")
 async def render(body: RenderBody):
     global _semaphore
@@ -300,12 +428,14 @@ async def render(body: RenderBody):
     key = (body.path, _signature(p))
     if body.content is None and not body.force and key in _cache and (RUNS_DIR / _cache[key]["run_id"]).is_dir():
         _cache.move_to_end(key)
+        _set_status(body.path, _outcome(_cache[key]))
         return {**_cache[key], "cached": True}
 
     async with _semaphore:
         result = await _execute(p, body.content)
     result["cached"] = False
     result["unsaved"] = body.content is not None
+    _set_status(body.path, _outcome(result))
     if result["ok"] and body.content is None:  # failed / unsaved runs are not cached
         _cache[key] = result
     _prune_runs()
@@ -348,9 +478,12 @@ if DIST.is_dir():
     @app.get("/{full_path:path}")
     def spa(full_path: str):
         f = (DIST / full_path).resolve()
+        # the page itself must always be revalidated, otherwise phones keep an old index.html
+        # that still points at the old JS bundle (the hashed files under /assets may be cached)
+        nocache = {"Cache-Control": "no-cache"}
         if full_path and DIST.resolve() in f.parents and f.is_file():
-            return FileResponse(f)
-        return FileResponse(DIST / "index.html")
+            return FileResponse(f, headers=nocache)
+        return FileResponse(DIST / "index.html", headers=nocache)
 else:
 
     @app.get("/")

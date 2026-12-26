@@ -28,6 +28,11 @@ export const api = {
   config: () => request<{ edit: boolean; druckwerk_url?: string }>("GET", "api/config"),
   save: (path: string, content: string) =>
     request<{ ok: boolean; mtime: number }>("PUT", "api/file", { path, content }),
+  remove: (path: string) => request<{ ok: boolean }>("DELETE", "api/file", { path }),
+  rename: (path: string, newPath: string) =>
+    request<{ ok: boolean; path: string }>("POST", "api/file/rename", { path, new_path: newPath }),
+  duplicate: (path: string, newPath: string) =>
+    request<{ ok: boolean; path: string }>("POST", "api/file/duplicate", { path, new_path: newPath }),
   /** `content` renders an unsaved editor buffer instead of the file on disk */
   render: (path: string, force = false, content?: string) =>
     request<RenderResult>("POST", "api/render", { path, force, content }),
@@ -48,6 +53,10 @@ export const api = {
       throw new Error(`${file.name}: ${msg}`);
     }
   },
+  renameAsset: (name: string, newName: string) =>
+    request<{ ok: boolean; name: string }>("POST", "api/assets/rename", { name, new_name: newName }),
+  duplicateAsset: (name: string, newName: string) =>
+    request<{ ok: boolean; name: string }>("POST", "api/assets/duplicate", { name, new_name: newName }),
   deleteAsset: (name: string) => request<{ ok: boolean }>("DELETE", `api/assets/${encodeURIComponent(name)}`),
   assetUrl: (name: string) => `api/assets/${encodeURIComponent(name)}`,
 };

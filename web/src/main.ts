@@ -8,6 +8,7 @@ import { AssetPanel } from "./ui/assets";
 import { Editor } from "./ui/editor";
 import { isTyping } from "./ui/keys";
 import { FileTree } from "./ui/tree";
+import { setIcon } from "./ui/icons";
 import { Viewer } from "./viewer/scene";
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -102,6 +103,10 @@ async function render(force: boolean, content?: string) {
   try {
     const res = await api.render(currentPath, force, content);
     lastRun = res;
+    tree.setStatus(
+      currentPath,
+      !res.ok ? "failed" : res.objects.length || res.artifacts.length || res.exports.length ? "ok" : "empty",
+    );
     viewer.setObjects(res.objects);
     tool.reset();
     $("#viewer-empty").hidden = res.objects.length > 0;
@@ -110,8 +115,9 @@ async function render(force: boolean, content?: string) {
     renderOutput();
     renderDownloads();
     const n = res.objects.length;
+    const nothing = res.ok && !res.objects.length && !res.artifacts.length && !res.exports.length;
     setStatus(
-      `${res.ok ? "✓" : "✗"} ${res.cached ? "cached" : `${res.duration}s`} · ${n} object${n === 1 ? "" : "s"}${res.unsaved ? " · unsaved" : ""}`,
+      `${res.ok ? (nothing ? "○" : "✓") : "✗"} ${res.cached ? "cached" : `${res.duration}s`} · ${n} object${n === 1 ? "" : "s"}${res.unsaved ? " · unsaved" : ""}`,
       res.ok ? "ok" : "err",
     );
     if (!res.ok) selectTab("output");
@@ -346,15 +352,102 @@ async function save(): Promise<boolean> {
   }
 }
 
+// Template for new scripts: parameters first, model in try/except, optional 3MF export.
+// The export file name comes from the script's own file name, so it is never typed in.
+const NEW_TEMPLATE = `from build123d import *
+from pathlib import Path
+import time
+
+# Algebra mode only (no "with BuildPart()" blocks): shapes are combined with + - & and moved with * and Pos/Rot.
+
+def ts(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+
+# ---- parameters (mm) ----
+export = False                 # True writes <script name>.3mf next to this script
+name = Path(__file__).stem     # export file name = script name, never typed by hand
+
+width, depth, height = 40, 30, 20
+radius = 3
+
+ts("start")
+try:
+    # ---- model ----
+    ob = Box(width, depth, height)
+    ob = fillet(ob.edges().filter_by(Axis.Z), radius)
+    ts("model built")
+
+    show_object(ob)
+
+    # ---- export ----
+    if export:
+        exporter = Mesher()
+        exporter.add_shape(ob)
+        exporter.write(f"{name}.3mf")
+        ts(f"exported {name}.3mf")
+
+except Exception:
+    import traceback
+    ts("failed")
+    traceback.print_exc()
+    raise   # keeps the run marked as failed
+`;
+
+async function afterTreeChange(openPath: string | null) {
+  tree.setData(await api.files());
+  if (openPath) await openFile(openPath);
+}
+
+async function duplicateFile() {
+  if (!currentPath) return;
+  const dot = currentPath.lastIndexOf(".");
+  const input = window.prompt("Name of the copy:", `${currentPath.slice(0, dot)}_copy.py`);
+  if (!input || input === currentPath) return;
+  const target = input.endsWith(".py") ? input : `${input}.py`;
+  try {
+    const r = await api.duplicate(currentPath, target);
+    await afterTreeChange(r.path);
+  } catch (e) {
+    setStatus((e as Error).message, "err");
+  }
+}
+
+async function renameFile() {
+  if (!currentPath) return;
+  const input = window.prompt("Rename script to:", currentPath);
+  if (!input || input === currentPath) return;
+  if (dirty && !window.confirm(`Discard unsaved changes to ${currentPath}?`)) return;
+  const target = input.endsWith(".py") ? input : `${input}.py`;
+  try {
+    const r = await api.rename(currentPath, target);
+    setDirty(false);
+    await afterTreeChange(r.path);
+  } catch (e) {
+    setStatus((e as Error).message, "err");
+  }
+}
+
+async function deleteFile() {
+  if (!currentPath) return;
+  if (!window.confirm(`Delete ${currentPath}? This cannot be undone.`)) return;
+  try {
+    await api.remove(currentPath);
+    currentPath = null;
+    setDirty(false);
+    await afterTreeChange(null);
+    $("#current-file").textContent = "no file open";
+  } catch (e) {
+    setStatus((e as Error).message, "err");
+  }
+}
+
 async function newFile() {
   const dir = currentPath ? currentPath.split("/").slice(0, -1).join("/") : "projects";
   const input = window.prompt("New script path:", `${dir}/new_part.py`);
   if (!input) return;
   if (dirty && !window.confirm(`Discard unsaved changes to ${currentPath}?`)) return;
   const path = input.endsWith(".py") ? input : `${input}.py`;
-  const template =
-    "from build123d import *\nfrom ocp_vscode import show\n\nwith BuildPart() as part:\n    Box(20, 20, 10)\n" +
-    "    fillet(part.edges().filter_by(Axis.Z), radius=3)\n\nshow(part)\n";
+  const template = NEW_TEMPLATE;
   try {
     await api.save(path, template);
     tree.setData(await api.files());
@@ -368,7 +461,13 @@ async function newFile() {
 
 $("#btn-save").onclick = () => void save();
 $("#btn-run").onclick = () => void render(true, editor.getDoc());
+for (const [id, icon] of [["new", "plus"], ["dup", "copy"], ["rename", "rename"], ["delete", "trash"]] as const) {
+  setIcon($(`#btn-${id}`), icon);
+}
 $("#btn-new").onclick = () => void newFile();
+$("#btn-dup").onclick = () => void duplicateFile();
+$("#btn-rename").onclick = () => void renameFile();
+$("#btn-delete").onclick = () => void deleteFile();
 window.addEventListener("beforeunload", (e) => {
   if (dirty) e.preventDefault();
 });
