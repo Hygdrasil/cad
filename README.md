@@ -7,7 +7,7 @@ render one in the browser, measure it, and download the STL / 3MF files it produ
 ```
 backend/   FastAPI: file tree, source, render endpoint, downloads  (runner.py executes one script)
 web/       Vite + TypeScript + three.js frontend
-projects/  git submodule: Hygdrasil/3dprintProjects
+projects/  git submodule: Hygdrasil/3dprintProjects (private, optional)
 examples/  demo script
 ```
 
@@ -63,8 +63,12 @@ from PIL import Image; img = Image.open(asset("height.png"))
 ## Setup
 
 ```sh
-git submodule update --init          # fetches projects/ (needs access to the GitHub repo)
+git submodule update --init          # optional: fetches projects/, only with access to the private repo
 ```
+
+The `projects/` submodule is **private and optional**. Without access, clone without `--recurse-submodules`
+and skip the command above: `projects/` is then an empty folder for your own `.py` scripts, and
+`examples/demo.py` works as a first test.
 
 ### Docker / Podman
 
